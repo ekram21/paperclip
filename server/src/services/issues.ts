@@ -1751,7 +1751,11 @@ export function issueService(db: Db) {
           sql`select id from issues where id = ${id} for update`,
         );
         const preCheckRow = await tx
-          .select({ executionRunId: issues.executionRunId })
+          .select({
+            status: issues.status,
+            checkoutRunId: issues.checkoutRunId,
+            executionRunId: issues.executionRunId,
+          })
           .from(issues)
           .where(eq(issues.id, id))
           .then((rows) => rows[0] ?? null);
@@ -1761,7 +1765,13 @@ export function issueService(db: Db) {
           .from(heartbeatRuns)
           .where(eq(heartbeatRuns.id, preCheckRow.executionRunId))
           .then((rows) => rows[0] ?? null);
-        if (!lockRun || (lockRun.status !== "queued" && lockRun.status !== "running")) {
+        const lockRunIsActive = lockRun ? lockRun.status === "queued" || lockRun.status === "running" : false;
+        const detachedNonInProgressLock =
+          preCheckRow.status !== "in_progress" &&
+          preCheckRow.checkoutRunId == null &&
+          lockRun?.status !== "running";
+
+        if (!lockRunIsActive || detachedNonInProgressLock) {
           await tx
             .update(issues)
             .set({ executionRunId: null, executionAgentNameKey: null, executionLockedAt: null, updatedAt: now })
@@ -1978,8 +1988,10 @@ export function issueService(db: Db) {
         .update(issues)
         .set({
           status: "todo",
-          assigneeAgentId: null,
           checkoutRunId: null,
+          executionRunId: null,
+          executionAgentNameKey: null,
+          executionLockedAt: null,
           updatedAt: new Date(),
         })
         .where(eq(issues.id, id))
